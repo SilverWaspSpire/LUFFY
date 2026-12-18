@@ -1,0 +1,73 @@
+name: Fix README TODO list
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  fix-readme:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout dev branch
+        uses: actions/checkout@v4
+        with:
+          ref: dev
+          token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Correct accidental README TODO edits
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+
+          path = Path("README.md")
+          text = path.read_text(encoding="utf-8")
+
+          missing_line = (
+              "- [ ] **luffy/verl/verl/third_party/vllm/vllm_v_0_5_4/"
+              "spmd_gpu_executor.py:243** - (sgm): not implemented async executor yet\n"
+          )
+          anchor = (
+              "- [ ] **luffy/verl/verl/third_party/vllm/vllm_v_0_5_4/"
+              "spmd_gpu_executor.py:65** - (sgm): verl not support speculative decode now\n"
+          )
+          duplicate_line = (
+              "- [ ] **luffy/verl/verl/trainer/main_ppo.py:72** "
+              "- Add proper error handling and validation\n"
+          )
+
+          if text.count(anchor) != 1:
+              raise SystemExit(f"Expected one insertion anchor, found {text.count(anchor)}")
+          if text.count(missing_line) not in (0, 1):
+              raise SystemExit(f"Unexpected missing-line count: {text.count(missing_line)}")
+          if text.count(duplicate_line) not in (0, 1):
+              raise SystemExit(f"Unexpected duplicate-line count: {text.count(duplicate_line)}")
+
+          if missing_line not in text:
+              text = text.replace(anchor, anchor + missing_line, 1)
+
+          if duplicate_line in text:
+              text = text.replace(duplicate_line, "", 1)
+
+          if text.count(missing_line) != 1:
+              raise SystemExit("Missing vLLM TODO entry was not restored exactly once")
+          if text.count(duplicate_line) != 0:
+              raise SystemExit("Duplicate main_ppo TODO entry was not removed")
+          if "### 📝 Complete TODO List" not in text:
+              raise SystemExit("TODO section title is missing")
+
+          path.write_text(text, encoding="utf-8")
+          PY
+
+      - name: Commit and push README correction
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add README.md
+          if git diff --cached --quiet; then
+            echo "README.md is already correct"
+          else
+            git commit -m "docs: correct README TODO synchronization"
+            git push origin HEAD:dev
+          fi
