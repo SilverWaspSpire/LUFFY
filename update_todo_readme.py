@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Synchronize the README TODO section with TODO comments in Python files.
+"""Synchronize README TODO entries for files changed between main and dev.
 
-This script is intended for a one-off README update. It scans all .py files,
-uses the existing README TODO section as the format baseline, and reports the
-difference. With --write it updates README.md in place.
+The README TODO section is the baseline.  This script intentionally leaves
+all entries outside the main-to-dev changed files untouched, even if a full
+repository scan reveals pre-existing omissions or discrepancies.
 """
 
 from __future__ import annotations
@@ -50,8 +50,8 @@ def scan_todos() -> list[tuple[str, int, str]]:
     return entries
 
 
-def render_entries(entries: list[tuple[str, int, str]]) -> list[str]:
-    return [f"- [ ] **{path}:{line_no}** - {text}" for path, line_no, text in entries]
+def render_entry(path: str, line_no: int, text: str) -> str:
+    return f"- [ ] **{path}:{line_no}** - {text}"
 
 
 def split_readme(readme: str):
@@ -68,20 +68,37 @@ def split_readme(readme: str):
 
 
 def parse_existing(lines: list[str], start: int, end: int):
-    old: list[tuple[str, int, str]] = []
-    old_rendered: list[str] = []
+    entries: list[tuple[str, int, str, str]] = []
     for line in lines[start:end]:
+        if not line.strip():
+            continue
         match = ENTRY_RE.match(line)
-        if match:
-            path, line_no, text = match.groups()
-            old.append((path, int(line_no), text))
-            old_rendered.append(line)
-    return old, old_rendered
+        if not match:
+            raise SystemExit(f"Unrecognized TODO list line: {line!r}")
+        path, line_no, text = match.groups()
+        entries.append((path, int(line_no), text, line))
+    return entries
 
 
-def update_readme(readme: str, entries: list[tuple[str, int, str]]) -> str:
+def build_updated_entries(old_entries, scanned_entries):
+    kept = [
+        (path, line_no, text, raw)
+        for path, line_no, text, raw in old_entries
+        if path not in CHANGED_FILES
+    ]
+    changed = [
+        (path, line_no, text, render_entry(path, line_no, text))
+        for path, line_no, text in scanned_entries
+        if path in CHANGED_FILES
+    ]
+    combined = kept + changed
+    combined.sort(key=lambda item: (item[0], item[1]))
+    return combined
+
+
+def update_readme(readme: str, updated_entries) -> str:
     lines, start, end = split_readme(readme)
-    new_section = [TITLE, "", *render_entries(entries), ""]
+    new_section = [TITLE, "", *(raw for _, _, _, raw in updated_entries), ""]
     updated = lines[:start] + new_section + lines[end:]
     return "\n".join(updated) + "\n"
 
@@ -94,49 +111,41 @@ def main() -> None:
     readme_path = ROOT / "README.md"
     readme = readme_path.read_text(encoding="utf-8")
     lines, start, end = split_readme(readme)
-    old, old_rendered = parse_existing(lines, start, end)
-    new = scan_todos()
-    new_rendered = render_entries(new)
+    old_entries = parse_existing(lines, start, end)
+    scanned_entries = scan_todos()
+    updated_entries = build_updated_entries(old_entries, scanned_entries)
 
-    print(f"Old TODO entries: {len(old)}")
-    print(f"New TODO entries: {len(new)}")
+    old_rendered = [raw for *_, raw in old_entries]
+    new_rendered = [raw for *_, raw in updated_entries]
+
+    print(f"Old TODO entries: {len(old_entries)}")
+    print(f"Updated TODO entries: {len(updated_entries)}")
+    print("Changed-file scanned entries:")
+    for path, line_no, text, _ in updated_entries:
+        if path in CHANGED_FILES:
+            print(f"{path}:{line_no} - {text}")
 
     diff = list(
         difflib.unified_diff(
             old_rendered,
             new_rendered,
             fromfile="README.md (old TODO section)",
-            tofile="README.md (scanned TODOs)",
+            tofile="README.md (main-to-dev TODO updates)",
             lineterm="",
             n=2,
         )
     )
-    print("\n".join(diff))
+    print("\n" + "\n".join(diff))
 
-    old_outside = [item for item in old if item[0] not in CHANGED_FILES]
-    new_outside = [item for item in new if item[0] not in CHANGED_FILES]
+    # Guard against accidentally modifying any unrelated README entry.
+    old_outside = [item for item in old_entries if item[0] not in CHANGED_FILES]
+    new_outside = [item for item in updated_entries if item[0] not in CHANGED_FILES]
     if old_outside != new_outside:
-        print("\nERROR: Unexpected TODO changes outside main-to-dev changed files:", file=sys.stderr)
-        outside_diff = list(
-            difflib.unified_diff(
-                [f"{p}:{n} {t}" for p, n, t in old_outside],
-                [f"{p}:{n} {t}" for p, n, t in new_outside],
-                fromfile="old",
-                tofile="new",
-                lineterm="",
-            )
-        )
-        print("\n".join(outside_diff), file=sys.stderr)
+        print("\nERROR: Unrelated TODO entries changed.", file=sys.stderr)
         raise SystemExit(1)
 
-    print("\nChanged-file TODOs after synchronization:")
-    for path, line_no, text in new:
-        if path in CHANGED_FILES:
-            print(f"{path}:{line_no} - {text}")
-
     if args.write:
-        updated = update_readme(readme, new)
-        readme_path.write_text(updated, encoding="utf-8")
+        readme_path.write_text(update_readme(readme, updated_entries), encoding="utf-8")
         print("\nREADME.md updated.")
     else:
         print("\nDry run only; README.md not modified.")
