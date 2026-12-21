@@ -1,0 +1,15 @@
+name: Dump README
+
+on:
+  workflow_dispatch:
+
+jobs:
+  dump-readme:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Print README
+        run: |
+          echo "=====README_START====="
+          cat README.md
+          echo "=====README_END====="
