@@ -69,7 +69,7 @@ def split_readme(readme: str):
 
 def parse_existing(lines: list[str], start: int, end: int):
     entries: list[tuple[str, int, str, str]] = []
-    for line in lines[start:end]:
+    for line in lines[start + 1:end]:
         if not line.strip():
             continue
         match = ENTRY_RE.match(line)
